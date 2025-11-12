@@ -1,0 +1,398 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Hospital Mini-Backend
+  
+  Backend serverless para gestión de registros médicos de pacientes con autenticación
+  Cognito y dashboard administrativo.
+
+Globals:
+  Function:
+    Timeout: 30
+    Runtime: python3.11
+    MemorySize: 256
+    Environment:
+      Variables:
+        DYNAMODB_TABLE: !Ref PatientRecordsTable
+        USER_POOL_ID: !Ref UserPool
+    Tracing: Active  # AWS X-Ray tracing
+
+Parameters:
+  Stage:
+    Type: String
+    Default: dev
+    AllowedValues:
+      - dev
+      - staging
+      - prod
+    Description: Deployment stage
+
+Resources:
+  # ========================================
+  # COGNITO USER POOL
+  # ========================================
+  UserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: !Sub ${AWS::StackName}-UserPool
+      # Password policy
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 8
+          RequireUppercase: true
+          RequireLowercase: true
+          RequireNumbers: true
+          RequireSymbols: true
+      # Standard attributes
+      Schema:
+        - Name: email
+          Required: true
+          Mutable: true
+        - Name: name
+          Required: true
+          Mutable: true
+        - Name: birthdate
+          Required: false
+          Mutable: true
+        - Name: gender
+          Required: false
+          Mutable: true
+      # Email verification
+      AutoVerifiedAttributes:
+        - email
+      # Account recovery
+      AccountRecoverySetting:
+        RecoveryMechanisms:
+          - Name: verified_email
+            Priority: 1
+      # User pool add-ons
+      UserPoolAddOns:
+        AdvancedSecurityMode: ENFORCED
+      # MFA configuration (optional)
+      MfaConfiguration: OPTIONAL
+      EnabledMfas:
+        - SOFTWARE_TOKEN_MFA
+
+  UserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: !Sub ${AWS::StackName}-Client
+      UserPoolId: !Ref UserPool
+      GenerateSecret: false
+      ExplicitAuthFlows:
+        - ALLOW_USER_SRP_AUTH
+        - ALLOW_REFRESH_TOKEN_AUTH
+      # Token validity
+      AccessTokenValidity: 60  # 60 minutes
+      IdTokenValidity: 60
+      RefreshTokenValidity: 30  # 30 days
+      TokenValidityUnits:
+        AccessToken: minutes
+        IdToken: minutes
+        RefreshToken: days
+      # Prevent user existence errors
+      PreventUserExistenceErrors: ENABLED
+
+  # Cognito Groups
+  PatientsGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties:
+      GroupName: Patients
+      Description: Default group for patient users
+      UserPoolId: !Ref UserPool
+      Precedence: 10
+
+  AdminGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties:
+      GroupName: Admin
+      Description: Administrator group with elevated privileges
+      UserPoolId: !Ref UserPool
+      Precedence: 1
+
+  # ========================================
+  # DYNAMODB TABLE
+  # ========================================
+  PatientRecordsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub ${AWS::StackName}-PatientRecords
+      BillingMode: PAY_PER_REQUEST  # On-demand pricing
+      AttributeDefinitions:
+        - AttributeName: patient_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: patient_id
+          KeyType: HASH
+      # Point-in-time recovery
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      # Encryption at rest
+      SSESpecification:
+        SSEEnabled: true
+      # Tags
+      Tags:
+        - Key: Project
+          Value: HospitalBackend
+        - Key: Stage
+          Value: !Ref Stage
+
+  # ========================================
+  # HTTP API GATEWAY
+  # ========================================
+  HttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: !Ref Stage
+      # CORS configuration
+      CorsConfiguration:
+        AllowOrigins:
+          - !GetAtt DashboardBucket.WebsiteURL
+          - "http://localhost:*"
+        AllowMethods:
+          - GET
+          - POST
+          - OPTIONS
+        AllowHeaders:
+          - Authorization
+          - Content-Type
+        MaxAge: 300
+      # JWT Authorizer
+      Auth:
+        Authorizers:
+          CognitoAuthorizer:
+            IdentitySource: $request.header.Authorization
+            JwtConfiguration:
+              issuer: !Sub https://cognito-idp.${AWS::Region}.amazonaws.com/${UserPool}
+              audience:
+                - !Ref UserPoolClient
+        DefaultAuthorizer: CognitoAuthorizer
+
+  # ========================================
+  # LAMBDA FUNCTIONS
+  # ========================================
+  
+  # Health Check (no auth required)
+  HealthFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub ${AWS::StackName}-Health
+      CodeUri: src/
+      Handler: handlers.health.handler
+      Description: Health check endpoint
+      Events:
+        HealthApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /health
+            Method: GET
+            Auth:
+              Authorizer: NONE  # Public endpoint
+
+  # Patient: Get own record
+  GetPatientMeFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub ${AWS::StackName}-GetPatientMe
+      CodeUri: src/
+      Handler: handlers.patient_me.handler
+      Description: Get authenticated patient's record
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref PatientRecordsTable
+      Events:
+        PatientMeApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /patient/me
+            Method: GET
+
+  # Admin: Overview metrics
+  GetAdminOverviewFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub ${AWS::StackName}-GetAdminOverview
+      CodeUri: src/
+      Handler: handlers.admin_overview.handler
+      Description: Get aggregate overview metrics (admin only)
+      Timeout: 60  # May need more time for scans
+      MemorySize: 512  # More memory for aggregation
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref PatientRecordsTable
+      Events:
+        AdminOverviewApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /admin/metrics/overview
+            Method: GET
+
+  # Admin: Disease metrics
+  GetAdminDiseasesFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub ${AWS::StackName}-GetAdminDiseases
+      CodeUri: src/
+      Handler: handlers.admin_diseases.handler
+      Description: Get disease histogram (admin only)
+      Timeout: 60
+      MemorySize: 512
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref PatientRecordsTable
+      Events:
+        AdminDiseasesApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /admin/metrics/diseases
+            Method: GET
+
+  # Admin: Medication metrics
+  GetAdminMedicationsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub ${AWS::StackName}-GetAdminMedications
+      CodeUri: src/
+      Handler: handlers.admin_medications.handler
+      Description: Get medication histogram (admin only)
+      Timeout: 60
+      MemorySize: 512
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref PatientRecordsTable
+      Events:
+        AdminMedicationsApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /admin/metrics/medications
+            Method: GET
+
+  # ========================================
+  # S3 BUCKET FOR DASHBOARD
+  # ========================================
+  DashboardBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub ${AWS::StackName}-dashboard-${AWS::AccountId}
+      # Static website hosting
+      WebsiteConfiguration:
+        IndexDocument: index.html
+        ErrorDocument: error.html
+      # Public access settings (for static website)
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: false
+        BlockPublicPolicy: false
+        IgnorePublicAcls: false
+        RestrictPublicBuckets: false
+      # Tags
+      Tags:
+        - Key: Project
+          Value: HospitalBackend
+        - Key: Stage
+          Value: !Ref Stage
+
+  # Bucket policy for public read
+  DashboardBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref DashboardBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: PublicReadGetObject
+            Effect: Allow
+            Principal: '*'
+            Action:
+              - s3:GetObject
+            Resource: !Sub ${DashboardBucket.Arn}/*
+
+  # ========================================
+  # CLOUDWATCH LOG GROUPS (explicit for retention)
+  # ========================================
+  HealthFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${HealthFunction}
+      RetentionInDays: 7
+
+  GetPatientMeFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${GetPatientMeFunction}
+      RetentionInDays: 7
+
+  GetAdminOverviewFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${GetAdminOverviewFunction}
+      RetentionInDays: 7
+
+  GetAdminDiseasesFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${GetAdminDiseasesFunction}
+      RetentionInDays: 7
+
+  GetAdminMedicationsFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${GetAdminMedicationsFunction}
+      RetentionInDays: 7
+
+# ========================================
+# OUTPUTS
+# ========================================
+Outputs:
+  ApiUrl:
+    Description: URL base de la API HTTP
+    Value: !Sub https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com/${Stage}
+    Export:
+      Name: !Sub ${AWS::StackName}-ApiUrl
+
+  UserPoolId:
+    Description: ID del Cognito User Pool
+    Value: !Ref UserPool
+    Export:
+      Name: !Sub ${AWS::StackName}-UserPoolId
+
+  UserPoolClientId:
+    Description: ID del Cognito User Pool Client
+    Value: !Ref UserPoolClient
+    Export:
+      Name: !Sub ${AWS::StackName}-UserPoolClientId
+
+  UserPoolArn:
+    Description: ARN del Cognito User Pool
+    Value: !GetAtt UserPool.Arn
+    Export:
+      Name: !Sub ${AWS::StackName}-UserPoolArn
+
+  PatientRecordsTableName:
+    Description: Nombre de la tabla DynamoDB
+    Value: !Ref PatientRecordsTable
+    Export:
+      Name: !Sub ${AWS::StackName}-TableName
+
+  DashboardBucketName:
+    Description: Nombre del bucket S3 del dashboard
+    Value: !Ref DashboardBucket
+    Export:
+      Name: !Sub ${AWS::StackName}-DashboardBucket
+
+  DashboardUrl:
+    Description: URL del dashboard estático
+    Value: !GetAtt DashboardBucket.WebsiteURL
+    Export:
+      Name: !Sub ${AWS::StackName}-DashboardUrl
+
+  Region:
+    Description: Región de AWS utilizada
+    Value: !Ref AWS::Region
+    Export:
+      Name: !Sub ${AWS::StackName}-Region
+

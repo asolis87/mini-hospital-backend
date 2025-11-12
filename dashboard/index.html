@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Hospital Admin Dashboard</title>
+    
+    <!-- Chart.js for visualizations -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+    
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            padding: 20px;
+        }
+
+        .container {
+            max-width: 1400px;
+            margin: 0 auto;
+        }
+
+        /* Login Section */
+        .login-section {
+            background: white;
+            border-radius: 12px;
+            padding: 40px;
+            max-width: 600px;
+            margin: 100px auto;
+            box-shadow: 0 10px 40px rgba(0, 0, 0, 0.2);
+        }
+
+        .login-section h1 {
+            color: #667eea;
+            margin-bottom: 10px;
+            font-size: 32px;
+        }
+
+        .login-section p {
+            color: #666;
+            margin-bottom: 30px;
+        }
+
+        .form-group {
+            margin-bottom: 20px;
+        }
+
+        label {
+            display: block;
+            margin-bottom: 8px;
+            color: #333;
+            font-weight: 500;
+        }
+
+        input[type="text"],
+        input[type="number"],
+        textarea {
+            width: 100%;
+            padding: 12px;
+            border: 2px solid #e1e4e8;
+            border-radius: 8px;
+            font-size: 14px;
+            transition: border-color 0.3s;
+        }
+
+        input:focus,
+        textarea:focus {
+            outline: none;
+            border-color: #667eea;
+        }
+
+        textarea {
+            min-height: 120px;
+            font-family: monospace;
+            font-size: 12px;
+        }
+
+        button {
+            background: #667eea;
+            color: white;
+            padding: 12px 30px;
+            border: none;
+            border-radius: 8px;
+            font-size: 16px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.3s;
+        }
+
+        button:hover {
+            background: #5568d3;
+            transform: translateY(-2px);
+            box-shadow: 0 5px 15px rgba(102, 126, 234, 0.4);
+        }
+
+        button:disabled {
+            background: #ccc;
+            cursor: not-allowed;
+            transform: none;
+        }
+
+        /* Dashboard Section */
+        .dashboard-section {
+            display: none;
+        }
+
+        .dashboard-section.active {
+            display: block;
+        }
+
+        .header {
+            background: white;
+            border-radius: 12px;
+            padding: 30px;
+            margin-bottom: 30px;
+            box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .header h1 {
+            color: #667eea;
+            font-size: 32px;
+        }
+
+        .header .user-info {
+            text-align: right;
+        }
+
+        .header .user-info p {
+            color: #666;
+            margin-bottom: 5px;
+        }
+
+        .logout-btn {
+            background: #e53e3e;
+            padding: 8px 20px;
+            font-size: 14px;
+        }
+
+        .logout-btn:hover {
+            background: #c53030;
+        }
+
+        /* Filters */
+        .filters {
+            background: white;
+            border-radius: 12px;
+            padding: 20px;
+            margin-bottom: 30px;
+            box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1);
+        }
+
+        .filters h3 {
+            color: #333;
+            margin-bottom: 15px;
+        }
+
+        .filter-group {
+            display: flex;
+            gap: 20px;
+            align-items: end;
+        }
+
+        .filter-group .form-group {
+            flex: 1;
+            margin-bottom: 0;
+        }
+
+        .filter-group button {
+            padding: 12px 25px;
+        }
+
+        /* KPI Cards */
+        .kpi-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+            gap: 20px;
+            margin-bottom: 30px;
+        }
+
+        .kpi-card {
+            background: white;
+            border-radius: 12px;
+            padding: 25px;
+            box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1);
+            transition: transform 0.3s;
+        }
+
+        .kpi-card:hover {
+            transform: translateY(-5px);
+            box-shadow: 0 5px 20px rgba(0, 0, 0, 0.15);
+        }
+
+        .kpi-card .label {
+            color: #666;
+            font-size: 14px;
+            margin-bottom: 10px;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+
+        .kpi-card .value {
+            color: #667eea;
+            font-size: 36px;
+            font-weight: 700;
+        }
+
+        /* Chart Containers */
+        .charts-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(500px, 1fr));
+            gap: 30px;
+            margin-bottom: 30px;
+        }
+
+        .chart-card {
+            background: white;
+            border-radius: 12px;
+            padding: 25px;
+            box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1);
+        }
+
+        .chart-card h3 {
+            color: #333;
+            margin-bottom: 20px;
+            font-size: 18px;
+        }
+
+        .chart-container {
+            position: relative;
+            height: 300px;
+        }
+
+        /* Loading State */
+        .loading {
+            text-align: center;
+            padding: 40px;
+            color: white;
+            font-size: 18px;
+        }
+
+        /* Error Message */
+        .error-message {
+            background: #fed7d7;
+            color: #c53030;
+            padding: 15px 20px;
+            border-radius: 8px;
+            margin-bottom: 20px;
+            border-left: 4px solid #e53e3e;
+        }
+
+        /* Success Message */
+        .success-message {
+            background: #c6f6d5;
+            color: #22543d;
+            padding: 15px 20px;
+            border-radius: 8px;
+            margin-bottom: 20px;
+            border-left: 4px solid #38a169;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <!-- Login Section -->
+        <div class="login-section" id="loginSection">
+            <h1>🏥 Hospital Admin Dashboard</h1>
+            <p>Ingresa tu token JWT de administrador para acceder al dashboard</p>
+            
+            <div id="loginError"></div>
+            
+            <form id="loginForm">
+                <div class="form-group">
+                    <label for="apiUrl">API Base URL</label>
+                    <input 
+                        type="text" 
+                        id="apiUrl" 
+                        placeholder="https://xxxxx.execute-api.region.amazonaws.com/dev"
+                        required
+                    >
+                </div>
+                
+                <div class="form-group">
+                    <label for="jwtToken">JWT Token (Admin)</label>
+                    <textarea 
+                        id="jwtToken" 
+                        placeholder="Pega aquí tu token JWT de administrador..."
+                        required
+                    ></textarea>
+                    <small style="color: #666; display: block; margin-top: 5px;">
+                        Obtén tu token autenticándote en Cognito como admin
+                    </small>
+                </div>
+                
+                <button type="submit">Acceder al Dashboard</button>
+            </form>
+        </div>
+
+        <!-- Dashboard Section -->
+        <div class="dashboard-section" id="dashboardSection">
+            <!-- Header -->
+            <div class="header">
+                <div>
+                    <h1>🏥 Admin Dashboard</h1>
+                    <p style="color: #666;">Panel de métricas hospitalarias</p>
+                </div>
+                <div class="user-info">
+                    <p>Sesión activa</p>
+                    <button class="logout-btn" onclick="logout()">Cerrar Sesión</button>
+                </div>
+            </div>
+
+            <!-- Filters -->
+            <div class="filters">
+                <h3>Filtros</h3>
+                <div class="filter-group">
+                    <div class="form-group">
+                        <label for="minAge">Edad Mínima</label>
+                        <input type="number" id="minAge" placeholder="Ej: 18" min="0">
+                    </div>
+                    <div class="form-group">
+                        <label for="maxAge">Edad Máxima</label>
+                        <input type="number" id="maxAge" placeholder="Ej: 65" min="0">
+                    </div>
+                    <button onclick="applyFilters()">Aplicar Filtros</button>
+                    <button onclick="clearFilters()" style="background: #718096;">Limpiar</button>
+                </div>
+            </div>
+
+            <!-- Error/Success Messages -->
+            <div id="dashboardMessages"></div>
+
+            <!-- KPI Cards -->
+            <div class="kpi-grid">
+                <div class="kpi-card">
+                    <div class="label">Total Pacientes</div>
+                    <div class="value" id="kpiTotalPatients">-</div>
+                </div>
+                <div class="kpi-card">
+                    <div class="label">BMI Promedio</div>
+                    <div class="value" id="kpiAvgBmi">-</div>
+                </div>
+                <div class="kpi-card">
+                    <div class="label">Edad Promedio</div>
+                    <div class="value" id="kpiAvgAge">-</div>
+                </div>
+            </div>
+
+            <!-- Charts -->
+            <div class="charts-grid">
+                <div class="chart-card">
+                    <h3>Top 10 Enfermedades</h3>
+                    <div class="chart-container">
+                        <canvas id="diseasesChart"></canvas>
+                    </div>
+                </div>
+                
+                <div class="chart-card">
+                    <h3>Distribución por Sexo</h3>
+                    <div class="chart-container">
+                        <canvas id="sexChart"></canvas>
+                    </div>
+                </div>
+                
+                <div class="chart-card">
+                    <h3>Top 10 Medicamentos</h3>
+                    <div class="chart-container">
+                        <canvas id="medicationsChart"></canvas>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Loading State -->
+        <div class="loading" id="loadingState" style="display: none;">
+            <p>⏳ Cargando datos del dashboard...</p>
+        </div>
+    </div>
+
+    <script src="app.js"></script>
+</body>
+</html>
+
